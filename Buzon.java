@@ -1,59 +1,77 @@
-import java.util.ArrayList;                              // lista dinamica para los eventos
+import java.util.ArrayList;                              // lista para los eventos
 import java.util.List;                                   // tipo de la lista
 
 public class Buzon {                                     // recurso compartido entre hilos productores y consumidores
     private List<Evento> listaEventos;                   // cola de eventos pendientes
     private int capacidad;                               // limite de eventos; -1 = ilimitado
-    private boolean esperaPasiva;                        // true = wait/notifyAll, false = yield (semi-activa)
+    private boolean depositoPasivo;                      // true = depositar usa wait, false = depositar usa yield
+    private boolean sacarPasivo;                         // true = sacar usa wait,     false = sacar usa yield
 
-    public Buzon(int capacidad, boolean esperaPasiva) {  // constructor: define capacidad y modo de espera
+    public Buzon(int capacidad, boolean depositoPasivo, boolean sacarPasivo) { // constructor
         this.capacidad = capacidad;                      // guarda la capacidad maxima
         this.listaEventos = new ArrayList<>();            // inicializa la lista vacia
-        this.esperaPasiva = esperaPasiva;                // guarda el modo de espera
+        this.depositoPasivo = depositoPasivo;            // guarda el modo de espera al depositar
+        this.sacarPasivo = sacarPasivo;                  // guarda el modo de espera al sacar
     }
 
-    public void depositarEvento(Evento e) throws InterruptedException { // agrega un evento al buzon
-        if (esperaPasiva) {                              // modo pasivo: usa wait/notifyAll
-            synchronized (this) {                        // adquiere el monitor del buzon
-                while (capacidad != -1 && listaEventos.size() >= capacidad) { // espera si esta lleno
-                    wait();                              // libera el monitor y suspende el hilo
-                }
-                listaEventos.add(e);                     // agrega el evento a la lista
-                notifyAll();                             // despierta hilos que esperan por eventos
-            }                                            // libera el monitor
-        } else {                                         // modo semi-activo: yield fuera del lock
-            while (true) {                               // reintenta hasta que haya espacio
-                synchronized (this) {                    // adquiere el monitor brevemente
-                    if (capacidad == -1 || listaEventos.size() < capacidad) { // hay espacio disponible
-                        listaEventos.add(e);             // agrega el evento
-                        return;                          // sale del metodo
-                    }
-                }                                        // libera el monitor antes de yield
-                Thread.yield();                          // cede CPU sin retener el lock
+    // ── depositar ─────────────────────────────────────────────────────────────
+
+    public void depositarEvento(Evento evento) throws InterruptedException { // agrega un evento al buzon
+        if (depositoPasivo) {                            // modo pasivo: bloquea con wait si esta lleno
+            depositarModoPasivo(evento);                 // delega al metodo sincronizado con wait
+        } else {                                         // modo semi-activo: reintenta con yield
+            while (!depositarSiHayEspacio(evento)) {     // intenta agregar; si no pudo, cede CPU
+                Thread.yield();                          // yield fuera del lock para que otros hilos accedan
             }
         }
     }
+
+    private synchronized void depositarModoPasivo(Evento evento) throws InterruptedException { // bloquea si lleno
+        while (capacidad != -1 && listaEventos.size() >= capacidad) { // espera mientras este lleno
+            wait();                                      // suspende el hilo y libera el monitor
+        }
+        listaEventos.add(evento);                        // agrega el evento
+        notifyAll();                                     // despierta hilos que esperaban por eventos o por espacio
+    }
+
+    private synchronized boolean depositarSiHayEspacio(Evento evento) { // intento atomico de depositar
+        if (capacidad == -1 || listaEventos.size() < capacidad) { // hay espacio disponible
+            listaEventos.add(evento);                    // agrega el evento de forma segura
+            notifyAll();                                 // despierta lectores pasivos que esperaban con wait
+            return true;                                 // indica que pudo agregar
+        }
+        return false;                                    // no habia espacio, el caller hara yield
+    }
+
+    // ── sacar ─────────────────────────────────────────────────────────────────
 
     public Evento sacarEvento() throws InterruptedException { // retira y retorna el primer evento
-        if (esperaPasiva) {                              // modo pasivo: usa wait/notifyAll
-            synchronized (this) {                        // adquiere el monitor del buzon
-                while (listaEventos.isEmpty()) {         // espera si no hay eventos
-                    wait();                              // libera el monitor y suspende el hilo
-                }
-                Evento e = listaEventos.remove(0);       // extrae el primer evento
-                notifyAll();                             // despierta hilos que esperan por espacio
-                return e;                                // retorna el evento extraido
-            }                                            // libera el monitor
-        } else {                                         // modo semi-activo: yield fuera del lock
-            while (true) {                               // reintenta hasta encontrar un evento
-                synchronized (this) {                    // adquiere el monitor brevemente
-                    if (!listaEventos.isEmpty()) {        // hay al menos un evento
-                        return listaEventos.remove(0);   // extrae y retorna el evento
-                    }
-                }                                        // libera el monitor antes de yield
-                Thread.yield();                          // cede CPU sin retener el lock
+        if (sacarPasivo) {                               // modo pasivo: bloquea con wait si esta vacio
+            return sacarModoPasivo();                    // delega al metodo sincronizado con wait
+        } else {                                         // modo semi-activo: reintenta con yield
+            Evento evento = sacarSiHayEvento();          // intento inicial de sacar
+            while (evento == null) {                     // mientras no haya evento disponible
+                Thread.yield();                          // yield fuera del lock para que otros hilos depositen
+                evento = sacarSiHayEvento();             // reintenta sacar
             }
+            return evento;                               // retorna el evento obtenido
         }
+    }
+
+    private synchronized Evento sacarModoPasivo() throws InterruptedException { // bloquea si vacio
+        while (listaEventos.isEmpty()) {                 // espera mientras este vacio
+            wait();                                      // suspende el hilo y libera el monitor
+        }
+        Evento evento = listaEventos.remove(0);          // extrae el primer evento
+        notifyAll();                                     // despierta depositores pasivos que esperaban con wait
+        return evento;                                   // retorna el evento extraido
+    }
+
+    private synchronized Evento sacarSiHayEvento() {    // intento atomico de sacar
+        if (!listaEventos.isEmpty()) {                   // hay al menos un evento
+            return listaEventos.remove(0);               // extrae y retorna el evento de forma segura
+        }
+        return null;                                     // no habia evento, el caller hara yield
     }
 
     public synchronized boolean estaVacio() {           // consulta si el buzon no tiene eventos

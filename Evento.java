@@ -1,4 +1,4 @@
-public class Evento {                                    // DTO que representa un evento del sistema IoT
+public class Evento {                                    // representa un evento del sistema IoT
     private String idEvento;                             // identificador unico del evento
     private int tipoEvento;                              // tipo 1..ns (indica el servidor destino)
     private boolean esFin;                               // true = señal de terminacion para el hilo receptor

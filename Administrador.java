@@ -2,8 +2,8 @@ import java.util.Random;                                 // para decidir si el e
 
 public class Administrador extends Thread {              // hilo que inspecciona eventos sospechosos
     private int numClasificadores;                       // cantidad de clasificadores a notificar al terminar
-    private Buzon buzonAlertas;                          // origen: lee alertas enviadas por el broker
-    private Buzon buzonClasificacion;                    // destino: eventos inofensivos que pasan inspeccion
+    private Buzon buzonAlertas;                          // lee alertas enviadas por el broker
+    private Buzon buzonClasificacion;                    // eventos inofensivos que pasan inspeccion
     private Random random;                               // generador para decidir si el evento es inofensivo
 
     public Administrador(int numClasificadores, Buzon buzonAlertas, Buzon buzonClasificacion) { // constructor
@@ -16,19 +16,21 @@ public class Administrador extends Thread {              // hilo que inspecciona
     @Override
     public void run() {                                  // logica del hilo administrador
         try {
-            while (true) {                               // procesa alertas hasta recibir evento de fin
-                Evento e = buzonAlertas.sacarEvento();   // lee alerta (semi-activa: yield si vacio)
-                if (e.esFin()) {                         // evento de fin enviado por el broker
+            boolean termino = false;                     // bandera para saber cuando terminar
+            while (!termino) {                           // procesa alertas hasta recibir evento de fin
+                Evento evento = buzonAlertas.sacarEvento(); // lee alerta (semi-activa: yield si vacio)
+                if (evento.esFin()) {                    // evento de fin enviado por el broker
                     for (int i = 0; i < numClasificadores; i++) { // notifica a cada clasificador
                         buzonClasificacion.depositarEvento(new Evento("FIN", -1, true)); // envia fin (pasiva)
                     }
-                    break;                               // el administrador termina
-                }
-                int r = random.nextInt(21);              // numero aleatorio entre 0 y 20 inclusive
-                if (r % 4 == 0) {                        // multiplo de 4 → evento inofensivo
-                    buzonClasificacion.depositarEvento(e); // reencamina a clasificacion (pasiva)
-                } else {                                  // no es multiplo de 4 → evento malicioso
-                    System.out.println("Evento descartado: " + e.getIdEvento()); // descarta e informa
+                    termino = true;                      // indica que ya termino el loop
+                } else {                                 // es un evento normal sospechoso
+                    int numero = random.nextInt(21);     // numero aleatorio entre 0 y 20 inclusive
+                    if (numero % 4 == 0) {               // multiplo de 4: evento inofensivo
+                        buzonClasificacion.depositarEvento(evento); // va a clasificacion (pasiva)
+                    } else {                             // no es multiplo de 4: evento malicioso
+                        System.out.println("Evento descartado: " + evento.getIdEvento()); // descarta e informa
+                    }
                 }
             }
         } catch (InterruptedException e) {               // interrupcion inesperada del hilo
